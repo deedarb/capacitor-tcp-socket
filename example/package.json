@@ -13,15 +13,15 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@capacitor/android": "^8.5.0",
-    "@capacitor/camera": "^8.0.0",
-    "@capacitor/core": "^8.5.0",
-    "@capacitor/ios": "^8.5.0",
-    "@capacitor/splash-screen": "^8.0.0",
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/camera": "^9.0.1",
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/ios": "^9.1.1",
+    "@capacitor/splash-screen": "^9.0.2",
     "@deedarb/capacitor-tcp-socket": "file:.."
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.5.0",
+    "@capacitor/cli": "^9.1.1",
     "vite": "^7.1.5"
   },
   "author": "",

@@ -160,10 +160,12 @@ test('listeners and methods without options pass straight through', async () => 
   const { plugin, calls } = fixture();
   await plugin.addListener('connection', () => undefined);
   await plugin.getLocalAddress();
+  await plugin.checkPermissions();
+  await plugin.requestPermissions();
   await plugin.removeAllListeners();
   assert.deepEqual(
     calls.map((call) => call.method),
-    ['addListener', 'getLocalAddress', 'removeAllListeners'],
+    ['addListener', 'getLocalAddress', 'checkPermissions', 'requestPermissions', 'removeAllListeners'],
   );
   assert.equal(plugin.then, undefined);
 });
@@ -171,10 +173,45 @@ test('listeners and methods without options pass straight through', async () => 
 test('the browser rejects with UNIMPLEMENTED', async () => {
   const { TcpSocketWeb } = load('web');
   const web = new TcpSocketWeb();
-  for (const method of ['connect', 'send', 'read', 'disconnect', 'listen', 'stopListening']) {
+  for (const method of [
+    'connect',
+    'send',
+    'read',
+    'disconnect',
+    'listen',
+    'stopListening',
+    'checkPermissions',
+    'requestPermissions',
+  ]) {
     await assert.rejects(web[method]({}), (error) => error.code === 'UNIMPLEMENTED');
   }
   assert.deepEqual(await web.getLocalAddress(), {});
+});
+
+test('every platform exposes every method of TcpSocketPlugin', () => {
+  const definitions = fs.readFileSync(path.join(root, 'src/definitions.ts'), 'utf8');
+  const body = definitions.match(/export interface TcpSocketPlugin \{([\s\S]*?)\n\}/)[1];
+  const declared = [...body.matchAll(/^  (\w+)\(/gm)].map((match) => match[1]).filter((name) => name !== 'addListener');
+
+  const swift = fs.readFileSync(path.join(root, 'ios/Plugin/TcpSocketPlugin.swift'), 'utf8');
+  const ios = [...swift.matchAll(/CAPPluginMethod\(name: "(\w+)"/g)].map((match) => match[1]);
+  const electronSource = fs.readFileSync(path.join(root, 'electron/src/index.ts'), 'utf8');
+  const electron = [...electronSource.match(/methods: \[([^\]]*)\]/)[1].matchAll(/'(\w+)'/g)].map((match) => match[1]);
+
+  const java = fs.readFileSync(
+    path.join(root, 'android/src/main/java/com/svend/plugins/tcp/socket/TcpSocketPlugin.java'),
+    'utf8',
+  );
+  const android = [...java.matchAll(/@PluginMethod(?:\([^)]*\))?\s+public void (\w+)\(/g)]
+    .map((match) => match[1])
+    .filter((name) => name !== 'addListener');
+  // checkPermissions is Capacitor's own on Android; the plugin feeds it through this override.
+  assert.match(java, /public Map<String, PermissionState> getPermissionStates\(\)/);
+  android.push('checkPermissions');
+
+  assert.deepEqual([...ios].sort(), [...declared].sort(), 'iOS pluginMethods');
+  assert.deepEqual([...electron].sort(), [...declared].sort(), 'Electron methods');
+  assert.deepEqual([...android].sort(), [...declared].sort(), 'Android @PluginMethod');
 });
 
 test('every code a platform rejects with is declared in TcpSocketErrorCode', () => {

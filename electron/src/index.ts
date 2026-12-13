@@ -14,6 +14,7 @@ import type {
   ListenOptions,
   ListenResult,
   LocalAddressResult,
+  PermissionStatus,
   ReadOptions,
   ReadResult,
   SendOptions,
@@ -209,7 +210,17 @@ class Client {
 class TcpSocketElectron {
   static readonly __capacitorElectronPlugin = {
     name: 'TcpSocket',
-    methods: ['connect', 'send', 'read', 'disconnect', 'listen', 'stopListening', 'getLocalAddress'],
+    methods: [
+      'connect',
+      'send',
+      'read',
+      'disconnect',
+      'listen',
+      'stopListening',
+      'getLocalAddress',
+      'checkPermissions',
+      'requestPermissions',
+    ],
   };
 
   private readonly context: ElectronPluginContext;
@@ -474,6 +485,16 @@ class TcpSocketElectron {
     // keeps its slot and closing a closed server is a no-op, so a second
     // stopListening resolves, as on iOS and Android.
     server.close();
+  }
+
+  // Desktop systems offer no API to check local network access; macOS asks the user by itself
+  // on the first local connection.
+  async checkPermissions(): Promise<PermissionStatus> {
+    return { localNetwork: 'granted' };
+  }
+
+  async requestPermissions(): Promise<PermissionStatus> {
+    return { localNetwork: 'granted' };
   }
 
   async getLocalAddress(): Promise<LocalAddressResult> {

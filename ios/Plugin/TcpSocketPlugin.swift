@@ -17,7 +17,9 @@ public class TcpSocketPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "disconnect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "listen", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stopListening", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "getLocalAddress", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "getLocalAddress", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "checkPermissions", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "requestPermissions", returnType: CAPPluginReturnPromise)
     ]
 
     /// A pooled connection: one from `connect` or one accepted by a listening socket.
@@ -563,6 +565,18 @@ public class TcpSocketPlugin: CAPPlugin, CAPBridgedPlugin {
         } catch {
             call.reject(error.localizedDescription, ErrorCode.listenFailed)
         }
+    }
+
+    /// iOS has no API to request local network access or to query it up front: the system asks
+    /// the user by itself on the first local connection (given `NSLocalNetworkUsageDescription`).
+    /// So there is nothing for the app to do here, and `localNetwork` is reported as granted, as
+    /// on Android before 17. It means "nothing to request", not that the user allowed it.
+    @objc override public func checkPermissions(_ call: CAPPluginCall) {
+        call.resolve(["localNetwork": "granted"])
+    }
+
+    @objc override public func requestPermissions(_ call: CAPPluginCall) {
+        call.resolve(["localNetwork": "granted"])
     }
 
     /// Address of this device in the local network: the Wi-Fi interface (en0) first, IPv4 first.

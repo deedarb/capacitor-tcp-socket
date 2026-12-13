@@ -1,16 +1,18 @@
 package com.svend.plugins.tcp.socket;
 
-import android.Manifest;
+import android.os.Build;
 import android.util.Base64;
 import android.util.Log;
 import android.webkit.WebView;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.WebViewListener;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.Inet4Address;
@@ -23,6 +25,7 @@ import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
@@ -34,9 +37,19 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 @CapacitorPlugin(
     name = "TcpSocket",
-    permissions = { @Permission(alias = "network", strings = { Manifest.permission.ACCESS_NETWORK_STATE }) }
+    permissions = { @Permission(alias = TcpSocketPlugin.LOCAL_NETWORK, strings = { TcpSocketPlugin.ACCESS_LOCAL_NETWORK }) }
 )
 public class TcpSocketPlugin extends Plugin {
+
+    /** Permission alias reported by checkPermissions / requestPermissions. */
+    static final String LOCAL_NETWORK = "localNetwork";
+    /**
+     * Manifest.permission.ACCESS_LOCAL_NETWORK, spelled out so the plugin still compiles against
+     * an SDK older than 37. Declared in the plugin's AndroidManifest.xml.
+     */
+    static final String ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
+    /** Android 17 (Build.VERSION_CODES.CINNAMON_BUN): the first to enforce ACCESS_LOCAL_NETWORK. */
+    private static final int LOCAL_NETWORK_ENFORCED_SDK = 37;
 
     /** A pooled connection: one from connect() or one accepted by a listening socket. */
     private static final class Client {
@@ -128,6 +141,9 @@ public class TcpSocketPlugin extends Plugin {
      */
     private final List<JSObject> pendingConnections = new ArrayList<>();
 
+    /** requestPermissions() calls waiting for the dialog that is on screen (guarded by itself). */
+    private final List<PluginCall> permissionWaiters = new ArrayList<>();
+
     /** Fires send timeouts; created on the first send that asks for one, shut down with the plugin. */
     private ScheduledThreadPoolExecutor sendWatchdog;
 
@@ -140,8 +156,8 @@ public class TcpSocketPlugin extends Plugin {
         // Registered on the next main-loop turn, not here: Bridge.Builder.create() constructs the
         // bridge (plugins load inside the constructor) and only then calls setWebViewListeners(),
         // which replaces the whole list — a listener added in load() is silently dropped
-        // (Capacitor 8.5). listen() also closes its own stale server on the port, in case this
-        // hook is ever lost again.
+        // (Capacitor 8.5, still so in 9.1). listen() also closes its own stale server on the port,
+        // in case this hook is ever lost again.
         bridge.executeOnMainThread(() ->
             bridge.addWebViewListener(
                 new WebViewListener() {
@@ -231,6 +247,87 @@ public class TcpSocketPlugin extends Plugin {
                 }
                 pendingConnections.clear();
             }
+        }
+    }
+
+    /**
+     * The state JS is told, and the one the plugin itself goes by. Android 17 (API 37) blocks the
+     * local network traffic of an app that does not hold ACCESS_LOCAL_NETWORK: connections to LAN
+     * addresses time out, inbound ones never arrive. The raw state is wrong in two cases:
+     * before Android 17 the permission does not exist, so nothing is restricted; and an app that
+     * took it out of its manifest is never asked — it then has no access at all, unless it targets
+     * API 36 or lower, where its INTERNET permission still implies it.
+     */
+    @Override
+    public Map<String, PermissionState> getPermissionStates() {
+        Map<String, PermissionState> states = super.getPermissionStates();
+        if (Build.VERSION.SDK_INT < LOCAL_NETWORK_ENFORCED_SDK) {
+            states.put(LOCAL_NETWORK, PermissionState.GRANTED);
+        } else if (states.get(LOCAL_NETWORK) != PermissionState.GRANTED && !isPermissionDeclared(LOCAL_NETWORK)) {
+            boolean implied = getContext().getApplicationInfo().targetSdkVersion < LOCAL_NETWORK_ENFORCED_SDK;
+            states.put(LOCAL_NETWORK, implied ? PermissionState.GRANTED : PermissionState.DENIED);
+        }
+        return states;
+    }
+
+    private boolean hasLocalNetworkAccess() {
+        return getPermissionState(LOCAL_NETWORK) == PermissionState.GRANTED;
+    }
+
+    /**
+     * Addresses that are local network by their range alone: private (RFC 1918), link-local and
+     * carrier-grade NAT (100.64.0.0/10) IPv4, unique-local (fc00::/7) and link-local IPv6, and
+     * multicast. Only decides whether a failed connect gets the permission hint.
+     */
+    private static boolean isLocalNetworkAddress(InetAddress address) {
+        if (address.isLoopbackAddress()) {
+            return false;
+        }
+        if (address.isSiteLocalAddress() || address.isLinkLocalAddress() || address.isMulticastAddress()) {
+            return true;
+        }
+        byte[] bytes = address.getAddress();
+        if (bytes.length == 4) {
+            return (bytes[0] & 0xff) == 100 && (bytes[1] & 0xc0) == 64;
+        }
+        return (bytes[0] & 0xfe) == 0xfc;
+    }
+
+    // checkPermissions() is Capacitor's own: it reports getPermissionStates().
+
+    @Override
+    @PluginMethod
+    public void requestPermissions(PluginCall call) {
+        // Nothing to ask for: access is there already, or the app took the permission out of its
+        // manifest (asking then only makes Capacitor reject the call, with no code).
+        if (hasLocalNetworkAccess() || !isPermissionDeclared(LOCAL_NETWORK)) {
+            checkPermissions(call);
+            return;
+        }
+        // One dialog at a time: Android answers a request made while another is on screen with an
+        // empty result, and Capacitor would resolve the first caller with it before the user has
+        // chosen. Later callers wait for the answer to the dialog that is already up.
+        synchronized (permissionWaiters) {
+            permissionWaiters.add(call);
+            if (permissionWaiters.size() > 1) {
+                return;
+            }
+        }
+        requestPermissionForAlias(LOCAL_NETWORK, call, "localNetworkPermissionCallback");
+    }
+
+    @PermissionCallback
+    private void localNetworkPermissionCallback(PluginCall call) {
+        List<PluginCall> waiting;
+        synchronized (permissionWaiters) {
+            waiting = new ArrayList<>(permissionWaiters);
+            permissionWaiters.clear();
+        }
+        if (call != null && !waiting.contains(call)) {
+            waiting.add(call);
+        }
+        for (PluginCall waiter : waiting) {
+            checkPermissions(waiter);
         }
     }
 
@@ -339,8 +436,11 @@ public class TcpSocketPlugin extends Plugin {
         final int pageGeneration = currentGeneration();
         new Thread(() -> {
             Socket socket = new Socket();
+            InetAddress target = null;
             try {
-                socket.connect(new InetSocketAddress(ipAddress, port), timeout * 1000);
+                InetSocketAddress address = new InetSocketAddress(ipAddress, port);
+                target = address.getAddress(); // null: the host name did not resolve
+                socket.connect(address, timeout * 1000);
             } catch (IOException | RuntimeException e) {
                 Log.d("Connection failed", String.valueOf(e.getMessage()));
                 try {
@@ -348,7 +448,13 @@ public class TcpSocketPlugin extends Plugin {
                 } catch (IOException ignored) {
                     // nothing was opened that could leak
                 }
-                call.reject(e.getMessage(), ERR_CONNECT_FAILED);
+                String message = e.getMessage();
+                if (target != null && isLocalNetworkAddress(target) && !hasLocalNetworkAccess()) {
+                    // Android 17 lets a blocked LAN connect time out without saying why.
+                    message =
+                        (message != null ? message : "Connection failed") + " (ACCESS_LOCAL_NETWORK not granted: see requestPermissions())";
+                }
+                call.reject(message, ERR_CONNECT_FAILED);
                 return;
             }
 
@@ -568,6 +674,11 @@ public class TcpSocketPlugin extends Plugin {
         } catch (IOException e) {
             call.reject(e.getMessage(), ERR_LISTEN_FAILED);
             return;
+        }
+        if (!hasLocalNetworkAccess()) {
+            // The bind works and loopback peers still get through; LAN peers do not, and nothing
+            // on this side would ever show it.
+            Log.w("TcpSocket", "listen: ACCESS_LOCAL_NETWORK is not granted, peers on the local network cannot connect");
         }
         final int serverIndex = addServer(server);
         final int pageGeneration = currentGeneration();

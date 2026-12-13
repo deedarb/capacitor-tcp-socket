@@ -1,2 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        Android 17 (API 37): the runtime permission ("Nearby devices") an app needs to reach
+        devices on the local network. Declared here so it is merged into every app using the
+        plugin; TcpSocket.requestPermissions() asks for it. Older Android versions ignore it.
+        An app that targets API 36 or lower loses its implicit local network access with this
+        declaration and has to ask as well; the README shows how to remove it.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 </manifest>

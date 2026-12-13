@@ -1,4 +1,4 @@
-import type { PluginListenerHandle } from '@capacitor/core';
+import type { PermissionState, PluginListenerHandle } from '@capacitor/core';
 
 export interface TcpSocketPlugin {
   connect(options: ConnectOptions): Promise<ConnectResult>;
@@ -24,6 +24,10 @@ export interface TcpSocketPlugin {
    *
    * On iOS the app must declare `NSLocalNetworkUsageDescription` in Info.plist,
    * otherwise iOS 14+ silently blocks local network access.
+   *
+   * On Android 17 the app needs local network access as well, see `requestPermissions()`.
+   * Without it `listen` still resolves, but peers on the local network cannot connect, and
+   * nothing but a log line says so.
    */
   listen(options: ListenOptions): Promise<ListenResult>;
 
@@ -39,6 +43,41 @@ export interface TcpSocketPlugin {
    * cellular only).
    */
   getLocalAddress(): Promise<LocalAddressResult>;
+
+  /**
+   * Whether the app may talk to devices on the local network.
+   *
+   * Android 17 blocks an app's local network traffic until the user grants
+   * `ACCESS_LOCAL_NETWORK` ("Nearby devices"): a `connect` to a LAN address times out (its
+   * rejection then names the missing permission), and a `listen` gets no peers. Internet hosts
+   * are not affected. `localNetwork` is the state of that permission; before Android 17 there
+   * is nothing to grant, and it is `granted`.
+   *
+   * iOS and Electron always resolve `granted`: the system asks the user by itself on the first
+   * local connection (on iOS only when `Info.plist` declares `NSLocalNetworkUsageDescription`),
+   * and there is no API to ask sooner or to query the answer. So `granted` there means "nothing
+   * to request", not that the user allowed it. The browser rejects with `UNIMPLEMENTED`.
+   *
+   * @since 9.0.0
+   */
+  checkPermissions(): Promise<PermissionStatus>;
+
+  /**
+   * Ask the user for local network access (Android 17+), see `checkPermissions()`.
+   *
+   * Call it before the first `connect` / `listen` that involves the local network. Resolves at
+   * once, without a dialog, when access is granted already or there is nothing to request;
+   * calls made while the dialog is open all resolve with the user's answer.
+   *
+   * A refusal comes back as `prompt-with-rationale`; `denied` means the dialog was dismissed
+   * or refused for good. Calling again is always safe: Android shows the dialog if it still
+   * will. After two refusals it no longer does: the call resolves `denied` at once, and access
+   * can only be granted in the system settings (Apps → the app → Permissions → Nearby
+   * devices). An app that removed the permission from its manifest is never asked.
+   *
+   * @since 9.0.0
+   */
+  requestPermissions(): Promise<PermissionStatus>;
 
   /** A peer connected to a listening socket. */
   addListener(eventName: 'connection', listenerFunc: (event: ConnectionEvent) => void): Promise<PluginListenerHandle>;
@@ -192,6 +231,16 @@ export interface ConnectionEvent {
 export interface DisconnectionEvent {
   /** Client whose peer is gone; the socket is already closed. */
   client: number;
+}
+
+/** @since 9.0.0 */
+export interface PermissionStatus {
+  /**
+   * Access to devices on the local network: the state of `ACCESS_LOCAL_NETWORK` on Android 17+;
+   * always `granted` on older Android versions, on iOS and on Electron, where there is nothing
+   * to request.
+   */
+  localNetwork: PermissionState;
 }
 
 export interface LocalAddressResult {

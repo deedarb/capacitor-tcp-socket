@@ -4,6 +4,7 @@ import type {
   ConnectResult,
   DisconnectResult,
   ListenResult,
+  PermissionStatus,
   ReadResult,
   TcpSocketPlugin,
   LocalAddressResult,
@@ -31,6 +32,13 @@ export class TcpSocketWeb extends WebPlugin implements TcpSocketPlugin {
     throw this.unimplemented(NO_TCP);
   }
   async stopListening(): Promise<void> {
+    throw this.unimplemented(NO_TCP);
+  }
+
+  async checkPermissions(): Promise<PermissionStatus> {
+    throw this.unimplemented(NO_TCP);
+  }
+  async requestPermissions(): Promise<PermissionStatus> {
     throw this.unimplemented(NO_TCP);
   }
 

@@ -11,8 +11,11 @@ npm install @deedarb/capacitor-tcp-socket
 npx cap sync
 ```
 
-On iOS the plugin supports both Swift Package Manager and CocoaPods. New Capacitor 8 iOS projects use Swift
-Package Manager by default, and `npx cap sync` adds the plugin as the `DeedarbCapacitorTcpSocket` product.
+On iOS the plugin supports both Swift Package Manager and CocoaPods. New iOS projects use Swift Package
+Manager by default, and `npx cap sync` adds the plugin as the `DeedarbCapacitorTcpSocket` product.
+
+On Android 17 an app has to ask the user for local network access before it can reach devices on
+the LAN — see [Android: local network permission](#android-local-network-permission).
 
 On Electron the platform has to be synced by its full package name — see
 [Electron](#electron-windows-macos-linux):
@@ -23,10 +26,13 @@ npx cap sync @capawesome/capacitor-electron
 
 ## Version compatibility
 
-| Plugin | Capacitor | iOS   | Android            | Electron                             |
-| ------ | --------- | ----- | ------------------ | ------------------------------------ |
-| 8.x    | 8.x       | 15.0+ | minSdk 24, Java 21 | `@capawesome/capacitor-electron` 0.1+ |
-| 7.x    | 7.x       | 14.0+ | minSdk 23, Java 21 | —                                    |
+| Plugin | Capacitor | iOS   | Android                           | Electron                              |
+| ------ | --------- | ----- | --------------------------------- | ------------------------------------- |
+| 9.x    | 9.x       | 16.0+ | minSdk 26, compileSdk 37, Java 21 | `@capawesome/capacitor-electron` 0.1+ |
+| 8.x    | 8.x       | 15.0+ | minSdk 24, Java 21                | `@capawesome/capacitor-electron` 0.1+ |
+| 7.x    | 7.x       | 14.0+ | minSdk 23, Java 21                | —                                     |
+
+Each major follows Capacitor's: stay on 8.x while the app is on Capacitor 8.
 
 ## Server mode
 
@@ -128,6 +134,19 @@ timeouts and ids whole numbers, 0 or more (a timeout past 2³¹−1 seconds is
 clamped). `data` may contain line breaks and may omit its `=` padding; both
 are normalised before sending.
 
+### Upgrading to 9.0
+
+- Capacitor 9 is required (`@capacitor/core` 9.0.0 or newer), and with it iOS 16.0+ and Android
+  minSdk 26. Apps still on Capacitor 8 keep using 8.x.
+- Swift Package Manager: the plugin now depends on `https://github.com/ionic-team/capacitor.git`
+  (Capacitor 9 no longer publishes `capacitor-swift-pm`) and no longer links `Cordova`.
+- Android 17: the plugin declares `ACCESS_LOCAL_NETWORK`, and the new `checkPermissions()` /
+  `requestPermissions()` ask for it — see
+  [Android: local network permission](#android-local-network-permission). Without it, an app
+  on Android 17 cannot reach devices on the LAN, and `listen` gets no peers from it.
+- Android: `checkPermissions()` no longer reports the undocumented `network` alias
+  (`ACCESS_NETWORK_STATE`, never requested by the plugin); it reports `localNetwork`.
+
 ### Upgrading to 8.4
 
 - Values the platforms used to coerce silently are now refused with
@@ -143,6 +162,58 @@ are normalised before sending.
   system pick a free one.
 - The browser implementation rejects with `UNIMPLEMENTED` and no longer logs
   the options (`send` used to print its payload to the console).
+
+### Android: local network permission
+
+Android 17 (API 37) blocks an app's local network traffic until the user grants
+`ACCESS_LOCAL_NETWORK`. Without it a `connect` to a LAN address (a printer, another device
+running the app) times out, and a `listen` resolves but no peer on the LAN gets through;
+internet hosts are not affected. The plugin declares the permission in its manifest, so it is
+merged into the app; ask for it before the first `connect` / `listen` that involves the local
+network:
+
+```ts
+const { localNetwork } = await TcpSocket.requestPermissions();
+if (localNetwork !== 'granted') {
+  // Explain why the app needs it, then ask again. After two refusals Android stops showing
+  // the dialog: Settings → Apps → the app → Permissions → Nearby devices.
+}
+```
+
+The system dialog calls it access to "Nearby devices" and does not mention the network.
+`requestPermissions` resolves at once when access is already granted, and `checkPermissions`
+reports the state without asking: `prompt` before the first request, `prompt-with-rationale`
+after a refusal, `denied` when the dialog was dismissed or refused for good. Asking again is
+always safe: Android shows the dialog if it still will. A `connect` to a local address that
+fails while the permission is missing says so in its message (`CONNECT_FAILED`); `listen` only
+logs a warning.
+
+Before Android 17 there is nothing to grant, and both resolve `granted`. So they do on iOS and
+Electron, where the system asks by itself and the app cannot query the answer: `granted` there
+means "nothing to request", not that the user allowed it. The browser rejects with
+`UNIMPLEMENTED`.
+
+Android still grants local network access implicitly to apps that target API 36 or lower, but
+not once the permission is declared, which the plugin does. Such an app has to ask like any
+other, or remove the declaration.
+
+An app that only talks to internet hosts can remove it. Do that in the release manifest
+(`android/app/src/release/AndroidManifest.xml`), not in the main one: the Capacitor CLI looks
+for the permission name in the main manifest when it sets up Live Reload on Android 17, and
+would skip that step.
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" tools:node="remove" />
+</manifest>
+```
+
+`requestPermissions` then never asks: it resolves `denied`, or `granted` in an app that targets
+API 36 or lower and so keeps its implicit access.
+
+Live Reload from a LAN address needs the permission before the page can even load; see
+Capacitor's [Live Reload on Android 17](https://capacitorjs.com/docs/guides/live-reload#live-reload-on-android-17).
 
 ### iOS: local network permission
 
@@ -209,9 +280,12 @@ Electron, in production the packaged app.
 * [`listen(...)`](#listen)
 * [`stopListening(...)`](#stoplistening)
 * [`getLocalAddress()`](#getlocaladdress)
+* [`checkPermissions()`](#checkpermissions)
+* [`requestPermissions()`](#requestpermissions)
 * [`addListener('connection', ...)`](#addlistenerconnection-)
 * [`addListener('disconnection', ...)`](#addlistenerdisconnection-)
 * [Interfaces](#interfaces)
+* [Type Aliases](#type-aliases)
 
 </docgen-index>
 
@@ -300,6 +374,10 @@ new page can listen on the same port again.
 On iOS the app must declare `NSLocalNetworkUsageDescription` in Info.plist,
 otherwise iOS 14+ silently blocks local network access.
 
+On Android 17 the app needs local network access as well, see `requestPermissions()`.
+Without it `listen` still resolves, but peers on the local network cannot connect, and
+nothing but a log line says so.
+
 | Param         | Type                                                    |
 | ------------- | ------------------------------------------------------- |
 | **`options`** | <code><a href="#listenoptions">ListenOptions</a></code> |
@@ -338,6 +416,57 @@ on Electron) and IPv4; virtual adapters (Hyper-V, WSL, VPN, VM bridges) are skip
 cellular only).
 
 **Returns:** <code>Promise&lt;<a href="#localaddressresult">LocalAddressResult</a>&gt;</code>
+
+--------------------
+
+
+### checkPermissions()
+
+```typescript
+checkPermissions() => Promise<PermissionStatus>
+```
+
+Whether the app may talk to devices on the local network.
+
+Android 17 blocks an app's local network traffic until the user grants
+`ACCESS_LOCAL_NETWORK` ("Nearby devices"): a `connect` to a LAN address times out (its
+rejection then names the missing permission), and a `listen` gets no peers. Internet hosts
+are not affected. `localNetwork` is the state of that permission; before Android 17 there
+is nothing to grant, and it is `granted`.
+
+iOS and Electron always resolve `granted`: the system asks the user by itself on the first
+local connection (on iOS only when `Info.plist` declares `NSLocalNetworkUsageDescription`),
+and there is no API to ask sooner or to query the answer. So `granted` there means "nothing
+to request", not that the user allowed it. The browser rejects with `UNIMPLEMENTED`.
+
+**Returns:** <code>Promise&lt;<a href="#permissionstatus">PermissionStatus</a>&gt;</code>
+
+**Since:** 9.0.0
+
+--------------------
+
+
+### requestPermissions()
+
+```typescript
+requestPermissions() => Promise<PermissionStatus>
+```
+
+Ask the user for local network access (Android 17+), see `checkPermissions()`.
+
+Call it before the first `connect` / `listen` that involves the local network. Resolves at
+once, without a dialog, when access is granted already or there is nothing to request;
+calls made while the dialog is open all resolve with the user's answer.
+
+A refusal comes back as `prompt-with-rationale`; `denied` means the dialog was dismissed
+or refused for good. Calling again is always safe: Android shows the dialog if it still
+will. After two refusals it no longer does: the call resolves `denied` at once, and access
+can only be granted in the system settings (Apps → the app → Permissions → Nearby
+devices). An app that removed the permission from its manifest is never asked.
+
+**Returns:** <code>Promise&lt;<a href="#permissionstatus">PermissionStatus</a>&gt;</code>
+
+**Since:** 9.0.0
 
 --------------------
 
@@ -471,6 +600,13 @@ fire it.
 | **`interfaceName`** | <code>string</code> | Interface the address belongs to, e.g. `en0` / `wlan0`.                |
 
 
+#### PermissionStatus
+
+| Prop               | Type                                                        | Description                                                                                                                                                                                        |
+| ------------------ | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`localNetwork`** | <code><a href="#permissionstate">PermissionState</a></code> | Access to devices on the local network: the state of `ACCESS_LOCAL_NETWORK` on Android 17+; always `granted` on older Android versions, on iOS and on Electron, where there is nothing to request. |
+
+
 #### PluginListenerHandle
 
 | Prop         | Type                                      |
@@ -492,5 +628,13 @@ fire it.
 | Prop         | Type                | Description                                              |
 | ------------ | ------------------- | -------------------------------------------------------- |
 | **`client`** | <code>number</code> | Client whose peer is gone; the socket is already closed. |
+
+
+### Type Aliases
+
+
+#### PermissionState
+
+<code>'prompt' | 'prompt-with-rationale' | 'granted' | 'denied'</code>
 
 </docgen-api>
