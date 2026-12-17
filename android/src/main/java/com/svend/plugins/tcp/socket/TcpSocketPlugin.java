@@ -156,8 +156,9 @@ public class TcpSocketPlugin extends Plugin {
         // Registered on the next main-loop turn, not here: Bridge.Builder.create() constructs the
         // bridge (plugins load inside the constructor) and only then calls setWebViewListeners(),
         // which replaces the whole list — a listener added in load() is silently dropped
-        // (Capacitor 8.5, still so in 9.1). listen() also closes its own stale server on the port,
-        // in case this hook is ever lost again.
+        // (Capacitor 8.5, still so in 9.1). Nothing else frees the old page's ports: if this hook
+        // is lost, listen() on such a port fails with LISTEN_FAILED (the example's self test
+        // checks a reload).
         bridge.executeOnMainThread(() ->
             bridge.addWebViewListener(
                 new WebViewListener() {
@@ -360,20 +361,6 @@ public class TcpSocketPlugin extends Plugin {
         synchronized (servers) {
             servers.add(server);
             return servers.size() - 1;
-        }
-    }
-
-    private void closeServersOnPort(int port) {
-        synchronized (servers) {
-            for (ServerSocket server : servers) {
-                if (!server.isClosed() && server.getLocalPort() == port) {
-                    try {
-                        server.close();
-                    } catch (IOException ignored) {
-                        // closing is best effort; the bind below reports a real conflict
-                    }
-                }
-            }
         }
     }
 
@@ -601,7 +588,9 @@ public class TcpSocketPlugin extends Plugin {
                 synchronized (client.readLock) {
                     // One recv straight from the socket, no BufferedInputStream: a buffer created per
                     // call could swallow bytes past `length` and lose them for the next read.
-                    client.socket.setSoTimeout(timeout * 1000);
+                    // SO_TIMEOUT 0 means "wait forever", not "do not wait": for timeout 0 wait 1 ms,
+                    // which still returns bytes already there and still sees the peer's close.
+                    client.socket.setSoTimeout(timeout == 0 ? 1 : timeout * 1000);
                     byte[] bytes = new byte[length];
                     int read = client.socket.getInputStream().read(bytes, 0, length);
                     if (read > 0) {
@@ -664,10 +653,8 @@ public class TcpSocketPlugin extends Plugin {
             return;
         }
 
-        // A server this plugin still holds on the port belongs to a page that is gone (its JS
-        // lost the id) or to a listen() that was never stopped — either way nobody can reach it,
-        // and it would only make this bind fail with EADDRINUSE.
-        closeServersOnPort(port);
+        // A port this app already listens on is busy, as on iOS and Electron: the bind fails.
+        // Servers of an earlier page are gone by now, closed by onPageStarted (see load()).
         final ServerSocket server;
         try {
             server = new ServerSocket(port);

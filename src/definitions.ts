@@ -22,6 +22,10 @@ export interface TcpSocketPlugin {
    * new page (reload, live update) they are all closed, without events (8.3.1+), so the
    * new page can listen on the same port again.
    *
+   * A port the app already listens on is busy: `listen` on it rejects with `LISTEN_FAILED`, as
+   * for a port another app holds. `stopListening` the server first (before 9.0.1, Android closed
+   * it instead and resolved).
+   *
    * On iOS the app must declare `NSLocalNetworkUsageDescription` in Info.plist,
    * otherwise iOS 14+ silently blocks local network access.
    *

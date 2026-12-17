@@ -62,6 +62,10 @@ Accepted connections join the same pool as `connect`, so `send`, `read` and
 
 `stopListening({ server })` stops accepting; clients already accepted stay open.
 
+A port the app already listens on is busy: `listen` on it again rejects with
+`LISTEN_FAILED` on every platform, so `stopListening` the old server first.
+Before 9.0.1 Android closed the old server instead and resolved.
+
 ### Page reloads
 
 Sockets belong to the page that opened them. When the web view starts a new
@@ -80,7 +84,8 @@ websites do not.
 platforms. `result` is `''` when nothing arrived within `timeout`, and once more
 when the peer closed the connection — that close also fires `disconnection`,
 and from then on `read` / `send` on that client reject with `Socket closed`,
-so a read loop stops instead of spinning. A peer that drops is noticed on the
+so a read loop stops instead of spinning. `timeout: 0` returns at once with
+whatever is already there (before 9.0.1 Android waited until data arrived). A peer that drops is noticed on the
 next `read` / `send`; nobody watches idle clients in the background.
 
 ### Sending, threads and timeouts
@@ -370,6 +375,10 @@ attaching the listener first is the only way to see that peer.
 Servers and clients belong to the page that opened them: when the web view starts a
 new page (reload, live update) they are all closed, without events (8.3.1+), so the
 new page can listen on the same port again.
+
+A port the app already listens on is busy: `listen` on it rejects with `LISTEN_FAILED`, as
+for a port another app holds. `stopListening` the server first (before 9.0.1, Android closed
+it instead and resolved).
 
 On iOS the app must declare `NSLocalNetworkUsageDescription` in Info.plist,
 otherwise iOS 14+ silently blocks local network access.
