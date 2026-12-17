@@ -1,32 +1,47 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en" dir="ltr">
   <head>
     <meta charset="UTF-8" />
-    <title>Awesome Capacitor App</title>
+    <title>TCP socket self test</title>
     <meta
       name="viewport"
       content="viewport-fit=cover, width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
-    <meta name="format-detection" content="telephone=no" />
-    <meta name="msapplication-tap-highlight" content="no" />
-
-    <script
-      type="module"
-      src="https://unpkg.com/@ionic/pwa-elements@latest/dist/ionicpwaelements/ionicpwaelements.esm.js"
-    ></script>
-    <script
-      nomodule
-      src="https://unpkg.com/@ionic/pwa-elements@latest/dist/ionicpwaelements/ionicpwaelements.js"
-    ></script>
-
     <link rel="icon" type="image/x-icon" href="./assets/icon/favicon.ico" />
     <link rel="manifest" href="./manifest.json" />
     <link rel="stylesheet" href="./css/style.css" />
-    <meta name="theme-color" content="#31d53d" />
+    <style>
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        padding: max(16px, env(safe-area-inset-top)) 16px 16px;
+      }
+      #results {
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 13px;
+        padding-left: 0;
+        list-style: none;
+      }
+      #results li {
+        padding: 4px 0;
+        border-bottom: 1px solid #eee;
+      }
+      .pass {
+        color: #1a7f37;
+      }
+      .fail {
+        color: #cf222e;
+      }
+    </style>
   </head>
   <body>
-    <capacitor-welcome></capacitor-welcome>
-
-    <script src="./js/capacitor-welcome.js" type="module"></script>
+    <h1>TCP socket self test</h1>
+    <p>
+      Test server (<code>node scripts/test-server.mjs</code>):
+      <input id="host" placeholder="192.168.1.10" inputmode="decimal" />
+      <button id="run">Run</button>
+    </p>
+    <p id="summary"></p>
+    <ul id="results"></ul>
+    <script src="./js/self-test.js" type="module"></script>
   </body>
 </html>

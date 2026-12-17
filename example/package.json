@@ -14,7 +14,6 @@
   },
   "dependencies": {
     "@capacitor/android": "^9.1.1",
-    "@capacitor/camera": "^9.0.1",
     "@capacitor/core": "^9.1.1",
     "@capacitor/ios": "^9.1.1",
     "@capacitor/splash-screen": "^9.0.2",
