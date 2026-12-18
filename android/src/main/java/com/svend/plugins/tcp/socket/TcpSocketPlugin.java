@@ -314,7 +314,15 @@ public class TcpSocketPlugin extends Plugin {
                 return;
             }
         }
-        requestPermissionForAlias(LOCAL_NETWORK, call, "localNetworkPermissionCallback");
+        try {
+            requestPermissionForAlias(LOCAL_NETWORK, call, "localNetworkPermissionCallback");
+        } catch (RuntimeException e) {
+            // The dialog could not be shown (the activity is going away, its launcher is gone).
+            // Answer with the current state: left waiting, this call would also hold up every
+            // later one, which only joins a dialog believed to be on screen.
+            Log.w("TcpSocket", "requestPermissions: could not show the dialog: " + e.getMessage());
+            localNetworkPermissionCallback(null);
+        }
     }
 
     @PermissionCallback
