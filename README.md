@@ -104,9 +104,16 @@ times out. Without it (or `0`) the write waits for as long as the peer does,
 as in 8.2.
 
 A failed `accept` on a listening socket (aborted handshake, out of descriptors)
-does not end `listen` on iOS and Android: the socket retries, backing off up
-to 5 s between attempts. Only one that keeps failing for a whole minute is
-closed (logged, no event); `listen` again to recover.
+does not end `listen` on iOS and Android. On Android the socket retries,
+backing off up to 5 s between attempts, and only one that keeps failing for a
+whole minute is closed; on iOS the system's listener handles failed accepts
+itself, and closes only when it fails for good. Either way that is logged, with
+no event; `listen` again to recover.
+
+On iOS the plugin uses Network.framework (9.0.1+; BlueSocket before) and has no
+dependency besides Capacitor. A `connect` that the user is still being asked
+about (the local network prompt) waits for the answer, up to its `timeout`,
+instead of failing at once.
 
 ### Errors
 

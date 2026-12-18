@@ -10,15 +10,13 @@ let package = Package(
             targets: ["TcpSocketPlugin"])
     ],
     dependencies: [
-        .package(url: "https://github.com/ionic-team/capacitor.git", from: "9.0.0"),
-        .package(url: "https://github.com/Kitura/BlueSocket.git", from: "2.0.4")
+        .package(url: "https://github.com/ionic-team/capacitor.git", from: "9.0.0")
     ],
     targets: [
         .target(
             name: "TcpSocketPlugin",
             dependencies: [
-                .product(name: "Capacitor", package: "capacitor"),
-                .product(name: "Socket", package: "BlueSocket")
+                .product(name: "Capacitor", package: "capacitor")
             ],
             path: "ios/Plugin",
             exclude: ["Info.plist", "TcpSocketPlugin.h"])
