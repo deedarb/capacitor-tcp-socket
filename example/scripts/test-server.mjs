@@ -10,6 +10,7 @@
 //   9203  accepts and never reads (lets the device's send buffers fill up)
 
 import { writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import net from 'node:net';
 
 const log = (...args) => console.log(new Date().toISOString().slice(11, 23), ...args);
@@ -32,7 +33,41 @@ net
   })
   .listen(9203, () => log('never-read on 9203'));
 
-function callback(ip, port, token) {
+// macOS Local Network privacy can refuse node outbound LAN connections with EHOSTUNREACH
+// while system tools such as /usr/bin/nc still get through, so retry with nc.
+function callbackWithNc(ip, port, token) {
+  return new Promise((resolve) => {
+    const nc = spawn('/usr/bin/nc', ['-G', '5', ip, String(port)]);
+    let buffer = '';
+    let settled = false;
+    const done = (answer) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      nc.kill();
+      resolve(answer);
+    };
+    const timer = setTimeout(() => done('ERR timeout'), 5000);
+    nc.stdin.on('error', () => {});
+    nc.stdin.write(`${token}\n`);
+    nc.stdout.on('data', (chunk) => {
+      buffer += chunk.toString();
+      const end = buffer.indexOf('\n');
+      if (end >= 0) done(`OK ${buffer.slice(0, end)}`);
+    });
+    nc.on('error', (error) => done(`ERR ${error.message}`));
+    nc.on('exit', (code) => done(`ERR nc exit ${code}, no reply: ${JSON.stringify(buffer)}`));
+  });
+}
+
+async function callback(ip, port, token) {
+  const answer = await callbackWithNode(ip, port, token);
+  if (answer !== 'ERR EHOSTUNREACH') return answer;
+  log('node got EHOSTUNREACH, retrying with nc');
+  return callbackWithNc(ip, port, token);
+}
+
+function callbackWithNode(ip, port, token) {
   return new Promise((resolve) => {
     const peer = net.connect({ host: ip, port: Number(port), timeout: 5000 });
     let buffer = '';

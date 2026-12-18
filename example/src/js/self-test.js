@@ -341,11 +341,42 @@ function tests(host) {
 
 // --- runner ------------------------------------------------------------------------------
 
-function row(name) {
+// The last check spans a page reload: the page listens, reloads, and the new page listens on the
+// same port. State crosses the reload in sessionStorage.
+const RELOAD_STATE = 'tcp-self-test-reload';
+const RELOAD_TEST = 'page reload frees the ports the old page listened on';
+
+function show(result) {
+  const { name, ok, ms, detail } = result;
+  const li = document.createElement('li');
+  li.className = ok ? 'pass' : 'fail';
+  li.textContent = `${ok ? 'PASS' : 'FAIL'} ${name} (${ms} ms)${detail ? ` — ${detail}` : ''}`;
+  out.append(li);
+  console.log(`TCPTEST ${ok ? 'PASS' : 'FAIL'} ${name} (${ms} ms)${detail ? ` ${detail}` : ''}`);
+}
+
+async function check(name, fn) {
   const li = document.createElement('li');
   li.textContent = `… ${name}`;
   out.append(li);
-  return li;
+  const started = performance.now();
+  let ok = true;
+  let detail;
+  try {
+    detail = await withTimeout(Promise.resolve().then(fn), 150000, name);
+  } catch (error) {
+    ok = false;
+    detail = error.code ? `${error.code}: ${error.message}` : error.message;
+  }
+  li.remove();
+  const result = {
+    name,
+    ok,
+    ms: Math.round(performance.now() - started),
+    ...(detail ? { detail: String(detail) } : {}),
+  };
+  show(result);
+  return result;
 }
 
 async function run() {
@@ -358,22 +389,34 @@ async function run() {
   out.replaceChildren();
   const results = [];
   for (const { name, fn } of tests(host)) {
-    const li = row(name);
-    const started = performance.now();
-    let ok = true;
-    let detail;
-    try {
-      detail = await withTimeout(Promise.resolve().then(fn), 150000, name);
-    } catch (error) {
-      ok = false;
-      detail = error.code ? `${error.code}: ${error.message}` : error.message;
-    }
-    const ms = Math.round(performance.now() - started);
-    results.push({ name, ok, ms, ...(detail ? { detail: String(detail) } : {}) });
-    li.className = ok ? 'pass' : 'fail';
-    li.textContent = `${ok ? 'PASS' : 'FAIL'} ${name} (${ms} ms)${detail ? ` — ${detail}` : ''}`;
-    console.log(`TCPTEST ${ok ? 'PASS' : 'FAIL'} ${name} (${ms} ms)${detail ? ` ${detail}` : ''}`);
+    results.push(await check(name, fn));
   }
+  // Left listening on purpose: the reload has to free the port.
+  try {
+    const { port } = await TcpSocket.listen({ port: 0 });
+    sessionStorage.setItem(RELOAD_STATE, JSON.stringify({ host, port, results }));
+    location.reload();
+  } catch (error) {
+    results.push({ name: RELOAD_TEST, ok: false, ms: 0, detail: `listen before the reload: ${error.message}` });
+    await finish(host, results);
+  }
+}
+
+async function afterReload({ host, port, results }) {
+  runButton.disabled = true;
+  hostInput.value = host;
+  results.forEach(show);
+  results.push(
+    await check(RELOAD_TEST, async () => {
+      const { server } = await TcpSocket.listen({ port });
+      await TcpSocket.stopListening({ server });
+      return `port ${port}`;
+    }),
+  );
+  await finish(host, results);
+}
+
+async function finish(host, results) {
   const passed = results.filter((r) => r.ok).length;
   summary.textContent = `${passed}/${results.length} passed`;
   const report = {
@@ -392,4 +435,10 @@ async function run() {
 }
 
 runButton.addEventListener('click', run);
-if (DEFAULT_HOST && Capacitor.isNativePlatform()) run();
+const pending = sessionStorage.getItem(RELOAD_STATE);
+sessionStorage.removeItem(RELOAD_STATE);
+if (pending) {
+  afterReload(JSON.parse(pending));
+} else if (DEFAULT_HOST && Capacitor.isNativePlatform()) {
+  run();
+}
